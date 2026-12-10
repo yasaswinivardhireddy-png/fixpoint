@@ -10,12 +10,23 @@ import json
 import random
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
 
 class LLMError(RuntimeError):
     pass
+
+
+class _KeepPost(urllib.request.HTTPRedirectHandler):
+    """Surfaces redirects instead of letting urllib turn a POST into a body-less GET."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ARG002
+        return None
+
+
+_OPENER = urllib.request.build_opener(_KeepPost)
 
 
 @dataclass
@@ -50,16 +61,27 @@ class OpenAICompatible:
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json",
                    "Accept": "application/json"}
         delay = 2.0
+        url = self.url
         for attempt in range(self.max_retries + 1):
             start = time.perf_counter()
-            req = urllib.request.Request(self.url, data=data, headers=headers, method="POST")  # noqa: S310
+            req = urllib.request.Request(url, data=data, headers=headers, method="POST")  # noqa: S310
             try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
-                    payload = json.loads(resp.read().decode())
-                msg = payload["choices"][0]["message"]
+                with _OPENER.open(req, timeout=self.timeout) as resp:  # noqa: S310
+                    raw = resp.read()
+                    ctype = resp.headers.get("content-type", "")
+                try:
+                    payload = json.loads(raw.decode())
+                    msg = payload["choices"][0]["message"]
+                except (json.JSONDecodeError, UnicodeDecodeError, KeyError, IndexError, TypeError) as exc:
+                    raise LLMError(f"unexpected response ({ctype or 'no content type'}): "
+                                   f"{raw[:200].decode(errors='replace')!r}") from exc
                 return Completion(msg.get("content") or "", msg.get("tool_calls") or [], payload.get("usage") or {},
                                   time.perf_counter() - start, payload.get("model", self.model))
             except urllib.error.HTTPError as exc:
+                location = exc.headers.get("location") if exc.headers else None
+                if exc.code in (301, 302, 303, 307, 308) and location and attempt < self.max_retries:
+                    url = urllib.parse.urljoin(url, location)
+                    continue
                 if exc.code in (429, 500, 502, 503, 504) and attempt < self.max_retries:
                     retry = exc.headers.get("retry-after") if exc.headers else None
                     wait = float(retry) if retry and retry.replace(".", "", 1).isdigit() else delay
@@ -68,13 +90,13 @@ class OpenAICompatible:
                     continue
                 detail = exc.read().decode(errors="replace")[:300] if hasattr(exc, "read") else ""
                 raise LLMError(f"HTTP {exc.code}: {detail}") from exc
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, KeyError) as exc:
+            except (urllib.error.URLError, TimeoutError) as exc:
                 if attempt < self.max_retries:
                     time.sleep(delay)
                     delay *= 2
                     continue
                 raise LLMError(repr(exc)) from exc
-        raise LLMError("unreachable")
+        raise LLMError("too many redirects or retries")
 
 
 class ScriptedLLM:

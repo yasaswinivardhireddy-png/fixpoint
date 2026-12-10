@@ -214,6 +214,15 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -e ../.. kconfiglib
+      - name: Check the GitHub Models endpoint
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          curl -sS -o /tmp/models.txt -w 'HTTP %{http_code} %{content_type} redirect=%{redirect_url}\n' \
+            -X POST https://models.github.ai/inference/chat/completions \
+            -H "Authorization: Bearer $GITHUB_TOKEN" -H "Content-Type: application/json" -H "Accept: application/json" \
+            -d '{"model": "openai/gpt-4.1-mini", "messages": [{"role": "user", "content": "Reply with OK"}], "max_tokens": 5}'
+          head -c 400 /tmp/models.txt; echo
       - name: Triage, root-cause and patch agents with guardrails, judged by the sandbox validator
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
