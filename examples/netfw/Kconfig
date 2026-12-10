@@ -1,0 +1,13 @@
+mainmenu "Telemetry gateway firmware"
+
+config OTA
+	bool "Over-the-air firmware updates"
+	default n
+
+config LOG_REMOTE
+	bool "Forward remote log frames to the console"
+	default n
+
+config MAX_SESSIONS
+	int "Maximum concurrent sessions"
+	default 4

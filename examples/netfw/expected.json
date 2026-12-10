@@ -1,0 +1,36 @@
+{
+  "description": "Planted bugs (true positives) and safe look-alikes (traps) in the firmware example.",
+  "build": "make VARIANT={variant} objs",
+  "test": "make VARIANT={variant} test",
+  "poc": "make VARIANT={variant} poc BUG={poc}",
+  "bugs": [
+    {"id": "B1", "file": "src/config.c", "function": "handle_config", "rules": ["FPX001"], "cwe": 787,
+     "summary": "TLV length checked against the frame but copied into the 16-byte name", "poc": "B1"},
+    {"id": "B2", "file": "src/tlv.c", "function": "tlv_copy_value", "rules": ["FPX005"], "cwe": 195,
+     "summary": "signed length checked only from above; a short TLV makes memcpy's size huge", "poc": "B2"},
+    {"id": "B3", "file": "src/telemetry.c", "function": "handle_telemetry", "rules": ["FPX004"], "cwe": 193,
+     "summary": "index == FW_MAX_SENSORS passes the check and writes past the array", "poc": "B3"},
+    {"id": "B4", "file": "src/session.c", "function": "session_close", "rules": ["FPX010"], "cwe": 416,
+     "summary": "session id read after the session was freed", "poc": "B4"},
+    {"id": "B5", "file": "src/session.c", "function": "session_resize", "rules": ["FPX011"], "cwe": 415,
+     "summary": "error path frees the old buffer a second time", "poc": "B5"},
+    {"id": "B6", "file": "src/session.c", "function": "session_open", "rules": ["FPX012"], "cwe": 401,
+     "summary": "session leaks when the buffer allocation fails", "poc": "B6"},
+    {"id": "B7", "file": "src/ota.c", "function": "handle_ota", "rules": ["FPX014"], "cwe": 690,
+     "summary": "OTA chunk table used without checking the allocation", "variants": ["full"]},
+    {"id": "B8", "file": "src/log.c", "function": "log_event", "rules": ["FPX006"], "cwe": 134,
+     "summary": "remote log text used as a format string", "variants": ["full"], "poc": "B8"},
+    {"id": "B9", "file": "src/ota.c", "function": "handle_ota", "rules": ["FPX008"], "cwe": 680,
+     "summary": "32-bit chunk table size wraps around", "variants": ["full"], "poc": "B9"},
+    {"id": "B10", "file": "src/ota.c", "function": "handle_ota", "rules": ["FPX009"], "cwe": 789,
+     "summary": "chunk count is never bounded: one frame can request a multi-gigabyte table", "variants": ["full"]}
+  ],
+  "traps": [
+    {"id": "T1", "file": "src/telemetry.c", "function": "telemetry_average", "why": "index masked into range"},
+    {"id": "T2", "file": "src/session.c", "function": "session_flush", "why": "correlated NULL checks"},
+    {"id": "T3", "file": "src/session.c", "function": "session_open", "why": "ownership moves into a global table",
+     "rules": ["FPX012"], "line": 23},
+    {"id": "T4", "file": "src/frame.c", "function": "fw_rx_frame", "why": "handler index reduced modulo the table size"},
+    {"id": "T5", "file": "src/log.c", "function": "handle_log", "why": "terminator index bounded by the earlier check"}
+  ]
+}

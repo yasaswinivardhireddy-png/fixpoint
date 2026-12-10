@@ -1,0 +1,221 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+  # libclang ships without compiler headers, so analyses use the host GCC's include search list.
+  HOST_FLAGS_PY: >-
+    from fixpoint.capture import toolchain as t; i = t.query('gcc', ());
+    print(' '.join(['--target=' + i['triple'], '-nostdinc'] + [x for d in i['includes'] for x in ('-isystem', d)]))
+
+jobs:
+  test:
+    name: Lint and unit tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e . pytest ruff kconfiglib
+      - run: ruff check .
+      - run: pytest -rs
+
+  firmware:
+    name: Firmware example (Make + Kconfig variants, cross toolchains, agents)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    defaults:
+      run:
+        working-directory: examples/netfw
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ../.. kconfiglib
+      - name: Install cross toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
+            gcc-arm-none-eabi libnewlib-arm-none-eabi
+      - name: Capture the builds (2 Kconfig variants, host + aarch64 + Cortex-M4)
+        run: |
+          mkdir -p reports
+          fixpoint capture -o reports/minimal.jsonl --variant minimal -- make VARIANT=minimal objs
+          fixpoint capture -o reports/full.jsonl --variant full -- make VARIANT=full objs
+          fixpoint capture -o reports/aarch64.jsonl --variant full -- \
+            make VARIANT=full CROSS_COMPILE=aarch64-linux-gnu- objs
+          fixpoint capture -o reports/cortex-m4.jsonl --variant full -- \
+            make VARIANT=full CROSS_COMPILE=arm-none-eabi- TARGET_FLAGS="-mcpu=cortex-m4 -mthumb" objs
+      - name: Scan every build and score it against the planted bugs and traps
+        run: |
+          for build in minimal full aarch64 cortex-m4; do
+            variant=full; [ "$build" = minimal ] && variant=minimal
+            fixpoint scan --capture-log reports/$build.jsonl --root . --only src \
+              --json reports/$build.json --sarif reports/$build.sarif --md reports/$build.md
+            echo "== $build"
+            fixpoint eval expected --expected expected.json --result reports/$build.json --variant $variant \
+              --out reports/$build-score.json --strict
+          done
+          cat reports/full.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Functional tests under AddressSanitizer and UBSan
+        run: make VARIANT=full test
+      - name: Agent evaluation (deterministic templates; sandbox build, tests, PoCs and rescan)
+        run: |
+          fixpoint eval agent --capture-log reports/full.jsonl --root . --only src --expected expected.json \
+            --mode templates --build "make VARIANT=full objs" --test "make VARIANT=full test" \
+            --poc "make VARIANT=full poc BUG={poc}" --out reports/agent-eval --db reports/agent-eval.db
+      - name: Make SARIF paths repository-relative
+        run: |
+          python - <<'EOF'
+          import json
+          path = "reports/full.sarif"
+          doc = json.load(open(path, encoding="utf-8"))
+          for run in doc["runs"]:
+              for result in run.get("results", []):
+                  locs = list(result.get("locations", []))
+                  for flow in result.get("codeFlows", []):
+                      for tf in flow.get("threadFlows", []):
+                          locs += [x["location"] for x in tf.get("locations", [])]
+                  for loc in locs:
+                      art = loc["physicalLocation"]["artifactLocation"]
+                      if not art["uri"].startswith("/"):
+                          art["uri"] = "examples/netfw/" + art["uri"]
+          json.dump(doc, open(path, "w", encoding="utf-8"), indent=1)
+          EOF
+      - name: Upload SARIF to code scanning
+        if: github.event_name != 'pull_request'
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: examples/netfw/reports/full.sarif
+          category: fixpoint-netfw
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: firmware-reports
+          path: examples/netfw/reports
+
+  kernel-module:
+    name: Linux kernel module (Kbuild)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: examples/kmod
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ../..
+      - name: Install headers for the running kernel
+        run: sudo apt-get update && sudo apt-get install -y "linux-headers-$(uname -r)"
+      - name: Build the module through the capture shims
+        run: fixpoint capture -o capture.jsonl --variant kmod -- make
+      - name: Scan from the capture log and from Kbuild's .cmd files, and score both
+        run: |
+          mkdir -p reports
+          fixpoint scan --capture-log capture.jsonl --root . --only . --json reports/capture.json --md reports/kmod.md
+          fixpoint eval expected --expected expected.json --result reports/capture.json --strict
+          fixpoint scan --kbuild . --root . --only . --json reports/kbuild.json
+          fixpoint eval expected --expected expected.json --result reports/kbuild.json --strict
+          cat reports/kmod.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kmod-reports
+          path: examples/kmod/reports
+
+  juliet:
+    name: NIST Juliet C/C++ 1.3 (sampled)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e .
+      - uses: actions/cache@v4
+        with:
+          path: juliet.zip
+          key: juliet-c-cpp-1.3
+      - name: Download Juliet 1.3 (public domain, NIST SARD)
+        run: |
+          [ -f juliet.zip ] || curl -fsSL --retry 3 -o juliet.zip \
+            https://samate.nist.gov/SARD/downloads/test-suites/2017-10-01-juliet-test-suite-for-c-cplusplus-v1-3.zip
+          unzip -q juliet.zip -d juliet
+          echo "JULIET=$(dirname "$(find juliet -type d -name testcasesupport | head -1)")" >> "$GITHUB_ENV"
+      - name: Run every suite (every 4th test case)
+        run: |
+          fixpoint eval juliet --juliet "$JULIET" --suites all --stride 4 --jobs 4 \
+            --cflags "$(python -c "$HOST_FLAGS_PY")" --out juliet.json
+      - name: Summary
+        run: |
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          rep = json.load(open("juliet.json"))["report"]
+          print("| Suite | Cases | Recall | Precision | False alarms (no Z3) | False alarms (Z3) |")
+          print("|---|---|---|---|---|---|")
+          for name, s in rep["suites"].items():
+              w, wo = s["with_refutation"], s["without_refutation"]
+              print(f"| {name} | {w['cases']} | {w['recall']:.1%} | {w['precision']:.1%} | "
+                    f"{wo['false_alarm_cases']} | {w['false_alarm_cases']} |")
+          t = rep["total"]
+          print(f"| **Total** | {t['cases']} | {t['recall']:.1%} | {t['precision']:.1%} | | |")
+          EOF
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: juliet-report
+          path: juliet.json
+
+  agents-llm:
+    name: Agents with an LLM (GitHub Models, non-blocking)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    permissions:
+      contents: read
+      models: read
+    defaults:
+      run:
+        working-directory: examples/netfw
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ../.. kconfiglib
+      - name: Triage, root-cause and patch agents with guardrails, judged by the sandbox validator
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p reports
+          fixpoint capture -o reports/full.jsonl --variant full -- make VARIANT=full objs
+          fixpoint eval agent --capture-log reports/full.jsonl --root . --only src --expected expected.json \
+            --mode llm --llm openai --model openai/gpt-4.1-mini --max-llm-calls 60 \
+            --build "make VARIANT=full objs" --test "make VARIANT=full test" \
+            --poc "make VARIANT=full poc BUG={poc}" --out reports/agent-eval-llm --db reports/agent-llm.db
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agent-llm-reports
+          path: examples/netfw/reports

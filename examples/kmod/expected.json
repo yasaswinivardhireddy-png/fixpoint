@@ -1,0 +1,20 @@
+{
+  "description": "Planted bugs in the kernel module example; reached from file_operations callbacks.",
+  "bugs": [
+    {"id": "K1", "file": "fixpoint_demo.c", "function": "demo_write", "rules": ["FPX004"], "cwe": 193,
+     "summary": "count == sizeof(kbuf) passes the check; the terminator is written one past the end"},
+    {"id": "K2", "file": "fixpoint_demo.c", "function": "demo_ioctl", "rules": ["FPX002"], "cwe": 129,
+     "summary": "ioctl argument used as a slot index without a bound check"},
+    {"id": "K3", "file": "fixpoint_demo.c", "function": "demo_open", "rules": ["FPX014"], "cwe": 690,
+     "summary": "kzalloc() result dereferenced without a NULL check"},
+    {"id": "K4", "file": "fixpoint_demo.c", "function": "demo_open", "rules": ["FPX012"], "cwe": 401,
+     "summary": "context leaks when the history allocation fails"},
+    {"id": "K5", "file": "fixpoint_demo.c", "function": "demo_read", "rules": ["FPX016"], "cwe": 125,
+     "summary": "user-controlled count copies kernel memory past last_msg to user space"}
+  ],
+  "traps": [
+    {"id": "KT1", "file": "fixpoint_demo.c", "function": "demo_write", "rules": ["FPX001"],
+     "why": "copy_from_user length is bounded by sizeof(kbuf)"},
+    {"id": "KT2", "file": "fixpoint_demo.c", "function": "demo_release", "why": "frees in the right order"}
+  ]
+}

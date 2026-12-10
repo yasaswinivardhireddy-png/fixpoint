@@ -1,0 +1,9 @@
+# Fixpoint configuration for the firmware example.
+
+[[entry]]
+function = "fw_rx_frame"
+params = { 0 = "content", 1 = "value" }
+label = "radio frame"
+
+[scan]
+roots = ["src", "include"]
