@@ -214,16 +214,24 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -e ../.. kconfiglib
-      - name: Check the GitHub Models endpoint
+      - name: Check that GitHub Models returns chat completions
+        id: models
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          curl -sS -o /tmp/models.txt -w 'HTTP %{http_code} %{content_type} redirect=%{redirect_url}\n' \
+          curl -sS -o /tmp/models.txt -w 'HTTP %{http_code} %{content_type}\n' \
             -X POST https://models.github.ai/inference/chat/completions \
             -H "Authorization: Bearer $GITHUB_TOKEN" -H "Content-Type: application/json" -H "Accept: application/json" \
-            -d '{"model": "openai/gpt-4.1-mini", "messages": [{"role": "user", "content": "Reply with OK"}], "max_tokens": 5}'
-          head -c 400 /tmp/models.txt; echo
+            -d '{"model": "openai/gpt-4.1-mini", "messages": [{"role": "user", "content": "Reply with OK"}], "max_tokens": 5}' \
+            || true
+          if jq -e '.choices[0].message' /tmp/models.txt > /dev/null 2>&1; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::GitHub Models did not return a chat completion ($(head -c 60 /tmp/models.txt | tr -d '\r\n')); skipping the live LLM evaluation"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Triage, root-cause and patch agents with guardrails, judged by the sandbox validator
+        if: steps.models.outputs.ok == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -238,3 +246,4 @@ jobs:
         with:
           name: agent-llm-reports
           path: examples/netfw/reports
+          if-no-files-found: ignore

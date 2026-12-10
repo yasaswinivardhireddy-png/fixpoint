@@ -64,7 +64,9 @@ headers, fails below 90% recall or 98% precision, and publishes the table in the
 **Agents** on the firmware example, validated end to end in CI (sandbox build, functional tests under ASan/UBSan,
 each bug's proof of concept, rescan) with deterministic fix templates and no LLM: 9 of 10 planted bugs fixed;
 15 of 15 policy-violating patches and 2 of 2 do-nothing patches rejected; triage accuracy 0.83 from Z3 verdicts
-alone. CI also runs the LLM agents (GitHub Models) as a non-blocking job.
+alone. The LLM roles are covered by unit tests with a scripted model (verdict validation, prompt-injection
+handling, patch retries); a non-blocking CI job runs them live against GitHub Models when that endpoint returns
+chat completions, and `--llm openai` works with any OpenAI-compatible endpoint.
 
 ## What it finds
 
