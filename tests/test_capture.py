@@ -106,6 +106,18 @@ def test_kbuild_cmd_files(tmp_path):
     assert "-DX=#1" in by_file["/m/old.c"]["arguments"]
 
 
+def test_kbuild_external_module_compiled_from_its_directory(tmp_path):
+    # Linux 6.13+ compiles M= modules from the module directory with relative sources and absolute includes.
+    mod = tmp_path / "mod"
+    mod.mkdir()
+    (mod / "demo.c").write_text("int x;\n")
+    (mod / ".demo.o.cmd").write_text(
+        "savedcmd_demo.o := gcc -Wp,-MMD,./.demo.o.d -nostdinc -I/usr/src/linux/include -D__KERNEL__ "
+        "-c -o demo.o demo.c\n\nsource_demo.o := demo.c\n")
+    entries = compdb.kbuild_entries(str(mod), str(tmp_path / "kernel"))
+    assert [(e["file"], e["directory"]) for e in entries] == [("demo.c", str(mod))]
+
+
 def test_find_compilers(tmp_path):
     names = ["gcc", "aarch64-linux-gnu-gcc", "x86_64-linux-gnu-gcc-13", "clang-18", "arm-none-eabi-gcc", "gcc-ar",
              "make", "cc"]

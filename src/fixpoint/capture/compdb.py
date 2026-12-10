@@ -100,8 +100,16 @@ def kbuild_entries(build_dir: str, kernel_dir: str) -> list[dict]:
         if not toolchain.is_compile(argv):
             continue
         src = re.search(r"^source_\S+\s*:=\s*(\S+)", text, re.M)
-        out.append({"directory": kernel_dir, "arguments": argv, "file": src.group(1) if src else "",
-                    "variant": "", "kbuild": path})
+        file = src.group(1) if src else ""
+        # Kbuild runs the compiler from the kernel directory, except for external modules (M=) since Linux 6.13,
+        # which are compiled from the module directory with relative source paths.
+        directory = kernel_dir
+        rel = file or next(iter(toolchain.sources_in(argv)), "")
+        cmd_dir = os.path.dirname(os.path.abspath(path))
+        if rel and not os.path.isabs(rel) and os.path.exists(os.path.join(cmd_dir, rel)) \
+                and not os.path.exists(os.path.join(kernel_dir, rel)):
+            directory = cmd_dir
+        out.append({"directory": directory, "arguments": argv, "file": file, "variant": "", "kbuild": path})
     return out
 
 
