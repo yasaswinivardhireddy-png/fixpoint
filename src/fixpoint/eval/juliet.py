@@ -107,6 +107,7 @@ def score(results: list[dict], rules: set, with_refutation: bool) -> dict:
 
 def run(root: str, suites: list[str], flags: list[str], stride: int = 1, limit: int | None = None,
         jobs: int | None = None, out: str | None = None) -> dict:
+    root = os.path.abspath(root)
     support = os.path.join(root, "testcasesupport")
     report = {"suites": {}, "flags": flags}
     jobs = jobs or max(1, (os.cpu_count() or 2) - 1)

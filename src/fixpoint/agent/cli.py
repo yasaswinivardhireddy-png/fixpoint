@@ -118,6 +118,14 @@ def cmd_eval_juliet(args) -> int:
     report = juliet.run(args.juliet, suites, (args.cflags or "").split(), stride=args.stride, limit=args.limit,
                         jobs=args.jobs, out=args.out)
     print(json.dumps(report["total"]))
+    total = report["total"]
+    failed = sum(s["parse_errors"] for s in report["suites"].values())
+    if not total["cases"] or failed == total["cases"]:
+        print("fixpoint: no Juliet test case was analyzed (check --juliet and --cflags)")
+        return 1
+    if total["recall"] < args.min_recall or total["precision"] < args.min_precision:
+        print(f"fixpoint: below the quality gate (recall >= {args.min_recall}, precision >= {args.min_precision})")
+        return 1
     return 0
 
 
@@ -199,6 +207,8 @@ def register(sub) -> None:
     j.add_argument("--jobs", type=int)
     j.add_argument("--cflags")
     j.add_argument("--out")
+    j.add_argument("--min-recall", type=float, default=0.0, help="quality gate: exit 1 below this recall")
+    j.add_argument("--min-precision", type=float, default=0.0, help="quality gate: exit 1 below this precision")
     j.set_defaults(func=cmd_eval_juliet)
     e = esub.add_parser("expected", help="score a JSON report against expected.json")
     e.add_argument("--expected", required=True)

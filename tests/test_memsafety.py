@@ -1,4 +1,7 @@
-from conftest import rules, scan_code
+from conftest import BASE_ARGS, rules, scan_code
+
+from fixpoint.engine import ScanConfig, scan
+from fixpoint.frontend.parse import CompileCommand
 
 
 def test_lifetime_bugs(tmp_path):
@@ -62,3 +65,19 @@ def test_format_string_arguments_are_dereferenced(tmp_path):
     assert rules(r, "via_helper") == ["FPX010"]
     assert rules(r, "returned") == ["FPX010"]
     assert rules(r, "pointer_only") == []
+
+def test_static_inline_helpers_in_headers_use_library_models(tmp_path_factory):
+    # Linux 6.10+ kzalloc() expands to a static inline kzalloc_noprof() defined in a header outside the project.
+    inc = tmp_path_factory.mktemp("include")
+    (inc / "slab.h").write_text(
+        "typedef unsigned long size_t;\n"
+        "void *__kmalloc_noprof(size_t size, unsigned int flags);\n"
+        "static inline void *kzalloc_noprof(size_t size, unsigned int flags)\n"
+        "{ return __kmalloc_noprof(size, flags | 0x100u); }\n")
+    proj = tmp_path_factory.mktemp("module")
+    src = proj / "m.c"
+    src.write_text('#include "slab.h"\nstruct ctx { int count; };\n'
+                   "int open_ctx(void) { struct ctx *c = kzalloc_noprof(sizeof(*c), 0); c->count = 0; return 0; }\n")
+    result = scan([CompileCommand(str(src), str(proj), BASE_ARGS + ["-I", str(inc)])],
+                  ScanConfig(root=str(proj), roots=[str(proj)]))
+    assert rules(result, "open_ctx") == ["FPX012", "FPX014"]

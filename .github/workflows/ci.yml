@@ -129,11 +129,14 @@ jobs:
       - name: Install headers for the running kernel
         run: sudo apt-get update && sudo apt-get install -y "linux-headers-$(uname -r)"
       - name: Build the module through the capture shims
-        run: fixpoint capture -o capture.jsonl --variant kmod -- make
-      - name: Scan from the capture log and from Kbuild's .cmd files, and score both
         run: |
           mkdir -p reports
-          fixpoint scan --capture-log capture.jsonl --root . --only . --json reports/capture.json --md reports/kmod.md
+          fixpoint capture -o reports/capture.jsonl --variant kmod -- make
+          cp .fixpoint_demo.o.cmd reports/ || true
+      - name: Scan from the capture log and from Kbuild's .cmd files, and score both
+        run: |
+          fixpoint scan --capture-log reports/capture.jsonl --root . --only . --json reports/capture.json \
+            --md reports/kmod.md
           fixpoint eval expected --expected expected.json --result reports/capture.json --strict
           fixpoint scan --kbuild . --root . --only . --json reports/kbuild.json
           fixpoint eval expected --expected expected.json --result reports/kbuild.json --strict
@@ -162,12 +165,13 @@ jobs:
           [ -f juliet.zip ] || curl -fsSL --retry 3 -o juliet.zip \
             https://samate.nist.gov/SARD/downloads/test-suites/2017-10-01-juliet-test-suite-for-c-cplusplus-v1-3.zip
           unzip -q juliet.zip -d juliet
-          echo "JULIET=$(dirname "$(find juliet -type d -name testcasesupport | head -1)")" >> "$GITHUB_ENV"
-      - name: Run every suite (every 4th test case)
+          echo "JULIET=$(realpath "$(dirname "$(find juliet -type d -name testcasesupport | head -1)")")" >> "$GITHUB_ENV"
+      - name: Run every suite (every 4th test case) with a quality gate
         run: |
           fixpoint eval juliet --juliet "$JULIET" --suites all --stride 4 --jobs 4 \
-            --cflags "$(python -c "$HOST_FLAGS_PY")" --out juliet.json
+            --cflags "$(python -c "$HOST_FLAGS_PY")" --out juliet.json --min-recall 0.9 --min-precision 0.98
       - name: Summary
+        if: always()
         run: |
           python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
           import json

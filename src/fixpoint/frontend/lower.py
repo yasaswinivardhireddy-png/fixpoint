@@ -238,7 +238,10 @@ class Lowerer:
         name = c.spelling
         if c.linkage == ci.LinkageKind.INTERNAL:
             file = c.location.file.name if c.location.file else self.main
-            name = f"{name}@{os.path.basename(file)}"
+            # Static helpers outside the project (static inline functions in libc or kernel headers) are never
+            # lowered; their plain name lets library models such as kzalloc_noprof or copy_to_user apply.
+            if self.in_project(file):
+                name = f"{name}@{os.path.basename(file)}"
         return name
 
     # ----------------------------------------------------------------- top level
