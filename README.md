@@ -51,18 +51,20 @@ from the command line, as SARIF for GitHub code scanning, and to AI assistants o
 | **All 15 suites** | **16,954** | **93.9%** | **99.6%** | **230** | **64** |
 
 The full run takes about 6 minutes on 28 cores (`fixpoint eval juliet --suites all`, x86_64 glibc headers). CI
-re-runs every fourth test case of every suite on each push and publishes the table in the job summary.
+re-runs every fourth test case of every suite (4,240 test cases) on each push against Ubuntu's glibc and GCC
+headers, fails below 90% recall or 98% precision, and publishes the table in the job summary.
 
 **Examples with ground truth** (scored strictly in CI: a missed bug or any false positive fails the build):
 
 | Example | Result |
 |---|---|
-| `examples/netfw`: telemetry-gateway firmware, 2 Kconfig variants, built for x86_64, aarch64 and Cortex-M4 | 10/10 planted bugs in the full variant and 6/6 in the minimal one, **0 false positives**, 0 of 5 look-alike traps reported |
-| `examples/kmod`: Linux misc character device built with Kbuild | 5 planted bugs (off-by-one, unchecked ioctl index, unchecked `kzalloc`, error-path leak, kernel info leak to user space) and 2 traps |
+| `examples/netfw`: telemetry-gateway firmware, 2 Kconfig variants, built for x86_64, aarch64 and Cortex-M4 | 10/10 planted bugs in the full variant and 6/6 in the minimal one on every target, **0 false positives**, 0 of 5 look-alike traps reported |
+| `examples/kmod`: Linux misc character device built with Kbuild against the CI runner's Linux 7.0 headers | 5/5 planted bugs (off-by-one, unchecked ioctl index, unchecked `kzalloc`, error-path leak, over-long `copy_to_user`), each with a Z3 witness, **0 false positives**, 0 of 2 traps reported |
 
-**Agents** on the firmware example with deterministic fix templates (no LLM): 9 of 10 planted bugs fixed by
-patches the validator accepted; 15 of 15 policy-violating patches and 2 of 2 do-nothing patches rejected; triage
-accuracy 0.83 from Z3 verdicts alone. CI also runs the LLM agents (GitHub Models) as a non-blocking job.
+**Agents** on the firmware example, validated end to end in CI (sandbox build, functional tests under ASan/UBSan,
+each bug's proof of concept, rescan) with deterministic fix templates and no LLM: 9 of 10 planted bugs fixed;
+15 of 15 policy-violating patches and 2 of 2 do-nothing patches rejected; triage accuracy 0.83 from Z3 verdicts
+alone. CI also runs the LLM agents (GitHub Models) as a non-blocking job.
 
 ## What it finds
 
@@ -91,7 +93,8 @@ accuracy 0.83 from Z3 verdicts alone. CI also runs the LLM agents (GitHub Models
 **Build capture and toolchains** (`capture/`). `fixpoint capture -- <build>` puts logging shims for every compiler on
 `PATH` (`gcc`, `clang`, `cc`, versioned and cross compilers such as `aarch64-linux-gnu-gcc` or `arm-none-eabi-gcc`),
 so any Make, Kbuild or script-driven build is recorded without changes. Compile databases
-(`compile_commands.json`, e.g. from CMake or Ninja) and Kbuild's `.*.o.cmd` files are read directly. Each captured
+(`compile_commands.json`, e.g. from CMake or Ninja) and Kbuild's `.*.o.cmd` files are read directly (in-tree and
+`M=` builds, including Linux 6.13+, which compiles external modules from their own directory). Each captured
 compiler is queried for its target triple and system include list, the way clangd's `--query-driver` does, so
 libclang sees the headers the real build used; GCC-only flags that Clang cannot parse are dropped. Builds of
 different Kconfig variants are analyzed separately and their findings merged, each finding listing the variants it
@@ -113,8 +116,8 @@ reached through loads and stores that carry an access path such as `(p, '*', 'le
   returns, so frees and uses inside callees are seen by callers.
 - *Models*: libc and POSIX functions (including the strings that `printf`-style format strings read) and Linux
   kernel APIs (`kmalloc` family including the 6.10+ `_noprof` allocators, `copy_from_user`, `memdup_user`,
-  `devm_*`), plus taint entry points: kernel `file_operations`, `proc_ops` and sysfs callbacks, and functions listed
-  in `.fixpoint.toml`.
+  `devm_*`), applied also when a header defines them as `static inline`, plus taint entry points: kernel
+  `file_operations`, `proc_ops` and sysfs callbacks, and functions listed in `.fixpoint.toml`.
 
 **Path feasibility** (`analysis/symexec.py`). For each finding, paths from the function entry through the finding's
 events (an allocation, a free) to the sink are executed symbolically over bit-vectors with C signedness, loops
@@ -187,7 +190,8 @@ An MCP client configuration looks like:
 ## Evaluation
 
 ```sh
-fixpoint eval juliet --juliet path/to/juliet/C --suites all --cflags "<target and -isystem flags>"
+fixpoint eval juliet --juliet path/to/juliet/C --suites all --cflags "<target and -isystem flags>" \
+    --min-recall 0.9 --min-precision 0.98                              # quality gate
 fixpoint eval expected --expected expected.json --result report.json --strict
 fixpoint eval agent --capture-log capture.jsonl --root . --expected expected.json --mode templates \
     --build "make objs" --test "make test" --poc "make poc BUG={poc}"

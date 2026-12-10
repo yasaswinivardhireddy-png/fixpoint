@@ -28,6 +28,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,6 +41,7 @@ jobs:
   firmware:
     name: Firmware example (Make + Kconfig variants, cross toolchains, agents)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
       security-events: write
@@ -117,6 +119,7 @@ jobs:
   kernel-module:
     name: Linux kernel module (Kbuild)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: examples/kmod
@@ -151,6 +154,7 @@ jobs:
   juliet:
     name: NIST Juliet C/C++ 1.3 (sampled)
     runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -196,6 +200,7 @@ jobs:
     name: Agents with an LLM (GitHub Models, non-blocking)
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     continue-on-error: true
     permissions:
       contents: read
